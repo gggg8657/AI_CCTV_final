@@ -32,38 +32,34 @@ cp .env.example .env
 #   JWT_SECRET_KEY  (기본값은 dev용, 운영/공유 금지)
 ```
 
+아래 명령은 저장소 루트에서 실행한다. Uvicorn의 `--env-file .env`로 앱을 가져오기 전에 DB, 인증, 파이프라인 설정을 읽는다. 개별 더미 설정(`PIPELINE_DUMMY_VAD`, `PIPELINE_DUMMY_VLM`, `PIPELINE_DUMMY_AGENT`)은 전체 설정(`PIPELINE_DUMMY`)보다 우선한다. 아래 예시는 개별 설정을 주석 처리한 기본 템플릿을 기준으로 한다.
+
 ## 3. 실행
 
 ```bash
 # 더미 모드 (모델 없이 전체 파이프라인 동작 — 재현 확인용 기본 경로)
-PIPELINE_DUMMY=true uvicorn app.api.main:app --host 0.0.0.0 --port 8000
+PIPELINE_DUMMY=true uvicorn app.api.main:app --env-file .env --host 0.0.0.0 --port 8000
 
 # 부분 실제 (실제 VAD + 더미 VLM/Agent)
-PIPELINE_DUMMY_VLM=true PIPELINE_DUMMY_AGENT=true uvicorn app.api.main:app --port 8000
+PIPELINE_DUMMY_VAD=false PIPELINE_DUMMY_VLM=true PIPELINE_DUMMY_AGENT=true uvicorn app.api.main:app --env-file .env --port 8000
 
-# 전체 실제 모델 (아래 4번 모델 경로 설정 필요)
-uvicorn app.api.main:app --port 8000
+# 전체 실제 모델 (4절의 모델 파일 및 로더 기본 경로를 준비한 뒤 실행)
+PIPELINE_DUMMY=false uvicorn app.api.main:app --env-file .env --port 8000
 ```
 
 스모크 테스트: `pytest tests/test_api_smoke.py`
 
-## 4. 모델 경로 (하드코딩 → 환경변수)
+## 4. 모델 경로
 
-실제 모델 모드에서 쓰는 GGUF 경로가 소스 여러 곳에 절대경로로 박혀 있다(`/data/DJ/...`, `/home/...`). 다른 머신에서 그대로 실행되지 않으므로 환경변수로 지정한다. `.env`에 다음을 설정:
+`src/utils/config.py`는 저장소 루트의 `.env`를 읽는다. 이 모듈의 경로 조회 함수를 호출하는 코드에서는 다음 키를 사용한다.
 
-```bash
-VISION_MODEL_PATH=/path/to/Qwen2.5-VL-7B-Instruct-q4_k_m.gguf
-MM_PROJ_PATH=/path/to/Qwen2.5-VL-7B-Instruct-mmproj-f16.gguf
-TEXT_MODEL_PATH=/path/to/Qwen3-8B-Q4_K_M.gguf
+```dotenv
+VLM_MODEL_PATH=/path/to/vision-model.gguf
+VLM_MMPROJ_PATH=/path/to/vision-projector.gguf
+AGENT_TEXT_MODEL_PATH=/path/to/text-model.gguf
 ```
 
-절대경로가 남아 있는 위치 (환경변수/설정으로 옮길 대상):
-
-- `configs/config.yaml` — text/vision 모델 경로 3곳
-- `src/utils/config.py` — 탐색 경로 목록
-- `src/agent/base.py` — `VISION_MODEL_PATH` 등 기본값
-- `src/vlm/analyzer.py`, `src/vlm/analyzer_lightweight.py`, `src/vlm/adaptive_analyzer.py` — 기본 모델 경로
-- `app/e2e_system.py` — VLM 기본 경로 폴백
+FastAPI 카메라 파이프라인은 실제 VLM을 만들 때 모델 경로 인자를 생략하므로 `src/vlm/analyzer.py`의 기본 경로를 사용한다. 로컬 Agent도 `src/agent/base.py`의 기본값 또는 호출자가 전달한 `llm` 설정을 사용한다. 실제 모델 모드에서는 해당 로더가 기대하는 위치에 모델 파일을 준비한다. 위 환경변수 세 개만 설정해도 이들 기본 경로가 바뀌는 것은 아니다.
 
 ## 5. 결정성 (시드)
 
@@ -79,4 +75,4 @@ def seed_everything(seed: int = 42):
 
 ## 6. GPU
 
-`GPU_ID` 환경변수로 지정한다(기본 0). 특정 머신의 GPU 인덱스를 코드/CLI 기본값으로 두지 않는다.
+위 FastAPI 실행에서 사용할 GPU 번호는 `GPU_ID`로 지정한다(기본 0).
